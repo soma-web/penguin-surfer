@@ -1,0 +1,15 @@
+# Dockge stack: /opt/stacks/penguin-surf/compose.yaml (source code lives in ./app)
+services:
+  penguin-surf:
+    build: ./app
+    image: penguin-surf:local
+    container_name: penguin-surf
+    restart: unless-stopped
+    ports:
+      - "8080:8080"   # TV:    http://<host>:8080
+      - "8443:8443"   # phone: https://<host>:8443 (self-signed certificate)
+    environment:
+      # IP of the Docker host on the LAN: goes into the QR code and the certificate
+      PUBLIC_HOST: 192.168.178.118
+    volumes:
+      - ./data:/data  # certificate persists across updates

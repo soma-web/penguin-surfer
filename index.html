@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Pinguin-Surfen</title>
+  <style>
+    :root { --accent: #ffb020; --ok: #3ddc84; --bad: #ff5a5a; --panel: rgba(8, 40, 64, .78); --text: #f3fbff; }
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #8fd3ff; color: var(--text);
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+    canvas { display: block; width: 100vw; height: 100vh; }
+    .hud { position: fixed; pointer-events: none; text-shadow: 0 2px 6px rgba(0,0,0,.35); }
+    #score, #timer { background: var(--panel); border-radius: 2vh; padding: .5vh 2.2vh; }
+    #score { top: 3vh; left: 3vw; font-size: 6vh; font-weight: 800; }
+    #timer { top: 3vh; right: 3vw; font-size: 5vh; font-weight: 800; }
+    #conn { bottom: 2vh; right: 2vw; font-size: 2vh; padding: .4em .9em; border-radius: 99px; background: var(--panel); }
+    #conn.on { color: var(--ok); } #conn.off { color: var(--bad); }
+    #fps { bottom: 2vh; left: 2vw; font: 2vh monospace; }
+    #soundHint { bottom: 2vh; left: 50%; transform: translateX(-50%); font-size: 2.4vh; padding: .4em 1em; border-radius: 99px; background: var(--panel); }
+    .center { inset: 0; display: flex; align-items: center; justify-content: center; }
+    .panel { background: var(--panel); border-radius: 3vh; padding: 4vh 5vh; text-align: center; max-width: 70vw;
+      box-shadow: 0 1vh 4vh rgba(0,0,0,.25); }
+    .panel h1 { margin: 0 0 2vh; font-size: 7vh; }
+    .panel p { margin: 1vh 0; font-size: 3.4vh; line-height: 1.35; }
+    .panel .small { font-size: 2.4vh; opacity: .8; }
+    /* !important: the qrcode library sets a fixed pixel size inline */
+    #qr { background: #fff; border-radius: 2vh; padding: 1.5vh; width: 34vh !important; height: 34vh !important; margin: 2vh auto; display: block; }
+    .code { font-size: 6vh; font-weight: 800; letter-spacing: .3em; color: var(--accent); }
+    .bar { height: 2.2vh; border-radius: 1.1vh; background: rgba(0,0,0,.3); overflow: hidden; margin: 2.5vh auto 0; width: 50vh; }
+    .bar > div { height: 100%; width: 0; background: var(--ok); transition: width 80ms linear; }
+    .meter { position: relative; height: 5vh; width: 50vh; margin: 3vh auto 0; border-radius: 2.5vh; background: rgba(0,0,0,.3); }
+    .meter .mid { position: absolute; left: 50%; top: .8vh; bottom: .8vh; width: .3vh; background: rgba(255,255,255,.5); }
+    .meter .dot { position: absolute; top: .5vh; width: 4vh; height: 4vh; margin-left: -2vh; border-radius: 50%; background: var(--accent); left: 50%; }
+    #countdown { font-size: 30vh; font-weight: 900; color: #fff; }
+    #toast { top: 18vh; left: 0; right: 0; text-align: center; font-size: 6vh; font-weight: 800; opacity: 0; transition: opacity .3s; }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <div id="score" class="hud hidden">🐟 0</div>
+  <div id="timer" class="hud hidden">1:30</div>
+  <div id="conn" class="hud off">📱 nicht verbunden</div>
+  <div id="fps" class="hud hidden"></div>
+  <div id="soundHint" class="hud hidden">🔇 Drück OK für Ton</div>
+  <div id="toast" class="hud"></div>
+
+  <!-- Lobby: QR code -->
+  <div id="lobby" class="hud center hidden">
+    <div class="panel">
+      <h1>🐧 Pinguin-Surfen</h1>
+      <p>Scanne den Code mit dem Handy</p>
+      <canvas id="qr"></canvas>
+      <p class="small">Handy ins gleiche WLAN wie der Fernseher · beim ersten Mal die Sicherheitswarnung auf dem Handy bestätigen</p>
+      <p class="small" id="qrUrl"></p>
+      <p class="small">Spiel-Code <span class="code" id="code">····</span></p>
+    </div>
+  </div>
+
+  <!-- Phone connected, waiting for sensors -->
+  <div id="waitSensor" class="hud center hidden">
+    <div class="panel">
+      <h1>📱 Verbunden!</h1>
+      <p>Tippe auf dem Handy auf <b>„Los geht's“</b>.</p>
+    </div>
+  </div>
+
+  <!-- Calibration -->
+  <div id="calib" class="hud center hidden">
+    <div class="panel">
+      <h1>🎯 Einstellen</h1>
+      <p id="calibHint">Halte das Brett gerade und steh ganz still …</p>
+      <div class="bar"><div id="calibBar"></div></div>
+    </div>
+  </div>
+
+  <!-- Ready: tilt right to start -->
+  <div id="ready" class="hud center hidden">
+    <div class="panel">
+      <h1>🏄 Bereit?</h1>
+      <p>Kipp das Brett nach links und rechts zum Ausprobieren!</p>
+      <div class="meter"><div class="mid"></div><div class="dot" id="readyDot"></div></div>
+      <p><b>Nach rechts kippen und festhalten</b> zum Starten</p>
+      <div class="bar"><div id="readyBar"></div></div>
+      <p class="small">OK = Start · ▼ = neu einstellen</p>
+    </div>
+  </div>
+
+  <div id="countdownView" class="hud center hidden"><div id="countdown">3</div></div>
+
+  <!-- Results -->
+  <div id="over" class="hud center hidden">
+    <div class="panel">
+      <h1 id="overTitle">Super!</h1>
+      <p style="font-size:6vh">🐟 <b id="overScore">0</b></p>
+      <p id="overText"></p>
+      <p><b>Nach rechts kippen und festhalten</b> zum Nochmal-Spielen</p>
+      <div class="bar"><div id="overBar"></div></div>
+    </div>
+  </div>
+
+  <script type="module" src="/src/tv/main.ts"></script>
+</body>
+</html>

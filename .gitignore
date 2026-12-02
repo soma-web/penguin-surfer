@@ -1,0 +1,7 @@
+node_modules/
+dist/
+certs/
+android/build/
+android/debug.keystore
+*.log
+.claude/settings.local.json
