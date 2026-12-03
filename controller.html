@@ -33,6 +33,10 @@
     label.inline { flex-direction: row; align-items: center; gap: 10px; }
     input[type=range] { width: 100%; }
     .small { font-size: 13px; opacity: .8; text-align: center; }
+    h2 { font-size: 16px; margin: 4px 0 10px; }
+    .seg { display: flex; gap: 6px; margin-bottom: 12px; }
+    .seg button { padding: 10px; font-size: 16px; background: #ffffff22; color: var(--text); }
+    .seg button.on { background: var(--accent); color: #1b1200; }
     #touchPad { height: 120px; border-radius: 18px; background: #0004; display: flex; align-items: center;
       justify-content: center; font-size: 15px; opacity: .9; touch-action: none; }
   </style>
@@ -72,6 +76,14 @@
         <input id="deadzone" type="range" min="0" max="6" step="0.5" /></label>
       <label class="inline"><input id="invert" type="checkbox" /> Lenkung umdrehen</label>
       <label class="inline"><input id="calibDelay" type="checkbox" /> Einstellen mit 5 Sekunden Pause (Zeit zum Hinlegen)</label>
+      <h2>👪 Für Eltern</h2>
+      <div>Länge einer Runde</div>
+      <div class="seg" id="roundTime">
+        <button data-v="60">1 Min.</button><button data-v="90">1½ Min.</button><button data-v="120">2 Min.</button>
+      </div>
+      <label class="inline"><input id="music" type="checkbox" /> Musik</label>
+      <label class="inline"><input id="sfx" type="checkbox" /> Geräusche</label>
+      <p class="small">Pause: Knopf oben, oder OK auf der Fernbedienung.</p>
     </div>
   </section>
 

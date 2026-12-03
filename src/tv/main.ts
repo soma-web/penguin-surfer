@@ -4,8 +4,9 @@ import { WsTransport } from '../shared/transport';
 import type { AnyMsg, GamePhase } from '../shared/protocol';
 import { createOcean, waveHeight, waveNormal } from './ocean';
 import { createPenguin } from './characters/penguin';
-import { CFG, DIFFICULTIES, Game, HoldDetector, rng } from './game';
-import { Bursts, createCloud, createIsland, PropPool } from './props';
+import { CFG, DIFFICULTIES, Game, HoldDetector, ROUND_TIMES, rng } from './game';
+import { Bursts, createCloud, createIsland, Dolphins, PropPool, Rainbow } from './props';
+import { updateBoards } from './boardAnim';
 import { Sound } from './sound';
 import { DynamicResolution } from './dynres';
 
@@ -83,6 +84,8 @@ scene.add(penguin.root);
 
 const props = new PropPool(scene);
 const bursts = new Bursts(scene);
+const dolphins = new Dolphins(scene, CFG.halfWidth);
+const rainbow = new Rainbow(scene);
 if (NO('fx')) bursts.spawn = () => {};
 
 // Scenery that gets recycled ahead
@@ -111,6 +114,28 @@ window.addEventListener('resize', () => {
 // Browsers only allow audio after an interaction. Remote/keyboard/click unlock it.
 const sound = new Sound();
 sound.setMuted(params.has('mute'));
+
+// ---------- Parent settings (set on the phone, stored on the TV) ----------
+interface Settings { roundTime: number; music: boolean; sfx: boolean }
+const LS_SETTINGS = 'surfer.settings';
+const settings: Settings = (() => {
+  const d: Settings = { roundTime: CFG.roundTime, music: true, sfx: true };
+  try { Object.assign(d, JSON.parse(localStorage.getItem(LS_SETTINGS) ?? '{}')); } catch { /* ignore */ }
+  const t = Number(params.get('time'));
+  if (t) d.roundTime = t;
+  return d;
+})();
+function applySettings(next: Partial<Settings>, announce = false) {
+  const changed = next.roundTime !== settings.roundTime || next.music !== settings.music || next.sfx !== settings.sfx;
+  if (typeof next.roundTime === 'number' && (ROUND_TIMES as readonly number[]).includes(next.roundTime)) settings.roundTime = next.roundTime;
+  if (typeof next.music === 'boolean') settings.music = next.music;
+  if (typeof next.sfx === 'boolean') settings.sfx = next.sfx;
+  try { localStorage.setItem(LS_SETTINGS, JSON.stringify(settings)); } catch { /* private mode */ }
+  game.setRoundTime(settings.roundTime);
+  sound.setMusic(settings.music);
+  sound.setSfx(settings.sfx);
+  if (announce && changed) toast(`⏱ ${settings.roundTime} Sek. · 🎵 ${settings.music ? 'an' : 'aus'} · 🔊 ${settings.sfx ? 'an' : 'aus'}`, 2.5);
+}
 sound.unlock(); // some TV browsers allow it right away
 for (const ev of ['keydown', 'pointerdown', 'click', 'touchstart']) window.addEventListener(ev, () => sound.unlock(), { passive: true });
 
@@ -136,7 +161,11 @@ net.onMessage((msg: AnyMsg) => {
     case 'peer':
       phoneConnected = msg.connected;
       setConn(msg.connected, msg.connected ? '📱 verbunden' : '📱 nicht verbunden');
-      if (!msg.connected) { calibrating = false; lastInputAt = -1e9; }
+      if (!msg.connected) {
+        calibrating = false; lastInputAt = -1e9;
+        // phone gone mid-round (battery, app closed): pause instead of playing on alone
+        if (game.phase === 'playing' || game.phase === 'countdown') setPaused(true);
+      }
       else { sendGameState(true); sound.play('connect'); }
       break;
     case 'input':
@@ -151,17 +180,41 @@ net.onMessage((msg: AnyMsg) => {
         lastCalibStep = msg.step;
       }
       calibrating = msg.step === 'level' || msg.step === 'tilt';
-      $('calibHint').textContent = msg.hint ?? '';
-      ($('calibBar') as HTMLElement).style.width = `${Math.round(msg.progress * 100)}%`;
+      showCalib(msg.step, msg.hint ?? '', msg.progress, msg.count);
       if (msg.step === 'done') { calibrating = true; setTimeout(() => { calibrating = false; }, 1200); }
       if (msg.step === 'failed') { calibrating = true; setTimeout(() => { calibrating = false; }, 3000); }
       break;
     case 'action':
-      if (msg.a === 'start') tryStart();
+      if (msg.a === 'start') { if (game.paused) setPaused(false); else tryStart(); }
+      if (msg.a === 'pause') setPaused(!game.paused);
       if (msg.a === 'calibrate') net.send({ t: 'cmd', c: 'calibrate' });
+      break;
+    case 'settings':
+      applySettings(msg, true);
       break;
   }
 });
+
+/** Calibration screen: step badge, big countdown while the phone is put down, board picture */
+function showCalib(step: string, hint: string, progress: number, count?: number) {
+  // the big number shows the countdown, so the text doesn't need it
+  $('calibHint').textContent = count ? 'Leg das Handy aufs Brett und stell dich drauf!' : hint;
+  $('calibBar').style.width = `${Math.round(progress * 100)}%`;
+  $('calibStep').textContent = step === 'tilt' ? 'Schritt 2 von 2' : step === 'done' ? 'Geschafft!' : 'Schritt 1 von 2';
+  $('calibCount').classList.toggle('hidden', !count);
+  if (count) $('calibCount').textContent = String(count);
+  // tilt step: show how to tilt; otherwise level board
+  $('calibBoard').dataset.mode = step === 'tilt' ? 'demo' : 'flat';
+}
+
+function setPaused(p: boolean) {
+  if (p === game.paused) return;
+  game.setPaused(p);
+  if (game.paused !== p) return; // not in a round
+  sound.play(p ? 'pause' : 'resume');
+  resumeHold.reset();
+  sendGameState(true);
+}
 
 function setConn(ok: boolean, text: string) {
   const el = $('conn');
@@ -178,7 +231,10 @@ window.addEventListener('keydown', (e) => {
   // Fire TV / Android TV: D-pad center comes as Enter, Select, or keyCode 13/23
   const ok = ['Enter', ' ', 'Select', 'MediaPlayPause'].includes(e.key) || e.keyCode === 13 || e.keyCode === 23;
   if (ok || e.key === 'ArrowLeft' || e.key === 'ArrowRight') keyboardMode = true;
-  if (ok) tryStart();
+  // OK / play-pause during a round = pause (for parents on the remote)
+  const inRound = game.phase === 'playing' || game.phase === 'countdown';
+  if (inRound && (ok || e.key === 'p' || e.key === 'P')) setPaused(!game.paused);
+  else if (ok) tryStart();
   if (e.key === 'm' || e.key === 'M') sound.setMuted(!sound.muted);
   if ((e.key === 'ArrowDown' || e.key === 'c') && phoneConnected && game.phase !== 'playing') net.send({ t: 'cmd', c: 'calibrate' });
   if (e.key.startsWith('Arrow') || e.key === ' ') e.preventDefault();
@@ -188,13 +244,23 @@ window.addEventListener('keyup', (e) => keys.delete(e.key));
 // ---------- Game / UI state ----------
 // Difficulty: ?mode=normal for older kids/adults, default is "easy"
 const game = new Game(Date.now(), params.get('mode') === 'normal' ? DIFFICULTIES.normal : DIFFICULTIES.easy);
+game.setRoundTime(settings.roundTime);
+sound.setMusic(settings.music);
+sound.setSfx(settings.sfx);
 const startHold = new HoldDetector(1.5, 0.55);
-let uiPhase: GamePhase | 'waitSensor' = 'lobby';
+const resumeHold = new HoldDetector(1.5, 0.55);
+type UiPhase = GamePhase | 'waitSensor' | 'paused';
+let uiPhase: UiPhase = 'lobby';
+/** Seconds until the next surprise (dolphins / rainbow) */
+let surpriseTimer = 20;
+let surpriseCount = 0;
+let starTimers: number[] = [];
 let lastSentPhase = '';
 
 const phoneActive = () => performance.now() - lastInputAt < 600;
 
-function currentUiPhase(): GamePhase | 'waitSensor' {
+function currentUiPhase(): UiPhase {
+  if (game.paused) return 'paused';
   if (game.phase === 'countdown') return 'countdown';
   if (game.phase === 'playing') return 'playing';
   if (calibrating) return 'calibrating';
@@ -212,42 +278,72 @@ function tryStart() {
 }
 
 function sendGameState(force = false) {
-  const phase: GamePhase = uiPhase === 'waitSensor' ? 'lobby' : uiPhase;
-  const key = phase + (phase === 'over' ? game.score : '');
+  const paused = uiPhase === 'paused';
+  const phase: GamePhase = uiPhase === 'waitSensor' ? 'lobby' : uiPhase === 'paused' ? 'playing' : uiPhase;
+  const key = phase + paused + (phase === 'over' ? game.score : '');
   if (!force && key === lastSentPhase) return;
   lastSentPhase = key;
-  net.send({ t: 'game', phase, score: game.score });
+  net.send({ t: 'game', phase, score: game.score, paused });
 }
 
 const views: Record<string, string> = {
-  lobby: 'lobby', waitSensor: 'waitSensor', calibrating: 'calib', ready: 'ready', countdown: 'countdownView', over: 'over',
+  lobby: 'lobby', waitSensor: 'waitSensor', calibrating: 'calib', ready: 'ready', countdown: 'countdownView', over: 'over', paused: 'pauseView',
 };
 function showView(phase: string) {
   for (const id of new Set(Object.values(views))) $(id).classList.toggle('hidden', views[phase] !== id);
-  const inGame = phase === 'playing' || phase === 'countdown' || phase === 'over';
+  const inGame = phase === 'playing' || phase === 'countdown' || phase === 'over' || phase === 'paused';
   $('score').classList.toggle('hidden', !inGame);
-  $('timer').classList.toggle('hidden', phase !== 'playing');
+  $('timer').classList.toggle('hidden', phase !== 'playing' && phase !== 'paused');
 }
 
 let toastTimer = 0;
 let lastTick = '';
-function toast(text: string) {
+function toast(text: string, seconds = 1.2) {
   const el = $('toast');
   el.textContent = text;
   el.style.opacity = '1';
-  toastTimer = 1.2;
+  toastTimer = seconds;
 }
 
-function resultText(score: number) {
-  if (score >= 90) return ['🏆 Surf-Meister!', 'Wow, du bist ein echter Profi!'];
-  if (score >= 50) return ['🌟 Klasse!', 'Du bist richtig toll gesurft!'];
-  if (score >= 15) return ['😄 Prima!', 'Der Pinguin ist satt und glücklich!'];
-  return ['👍 Guter Anfang!', 'Versuch beim nächsten Mal noch mehr Fische zu fangen!'];
+/** Big praise pop-up (restarts the CSS animation) */
+function praise(title: string, text = '') {
+  const el = $('praise');
+  $('praiseTitle').textContent = title;
+  $('praiseText').textContent = text;
+  el.classList.remove('pop');
+  void el.offsetWidth; // reflow -> animation starts again
+  el.classList.add('pop');
+}
+
+const PRAISE = ['Super! ⭐', 'Klasse! 🌟', 'Wow! 🤩', 'Fisch-Profi! 🏆', 'Unglaublich! 🚀'];
+
+function resultText(stars: number) {
+  if (stars >= 3) return ['🏆 Super-Surfer!', 'Wow, du hast fast alle Fische gefangen!'];
+  if (stars === 2) return ['🌟 Klasse!', 'Du bist richtig toll gesurft!'];
+  return ['😄 Prima gemacht!', 'Der Pinguin hatte viel Spaß! Nächstes Mal fängst du noch mehr Fische.'];
+}
+
+/** Stars appear one after another, each with a "ding" */
+function revealStars(stars: number) {
+  starTimers.forEach(clearTimeout);
+  const els = [...$('stars').children] as HTMLElement[];
+  els.forEach((e) => e.classList.remove('on'));
+  starTimers = els.map((e, i) => window.setTimeout(() => {
+    if (i < stars) { e.classList.add('on'); sound.play('star', i); }
+  }, 700 + i * 550));
+}
+
+/** Little surprises during the round, alternating */
+function surprise() {
+  surpriseCount++;
+  if (surpriseCount % 2) dolphins.trigger();
+  else rainbow.show(8);
 }
 
 // ---------- Loop ----------
 const tmpN = new THREE.Vector3();
 const up = new THREE.Vector3(0, 1, 0);
+const xAxis = new THREE.Vector3(1, 0, 0);
 const qTilt = new THREE.Quaternion();
 const qYaw = new THREE.Quaternion();
 const camTarget = new THREE.Vector3();
@@ -268,7 +364,8 @@ function frame(now: number) {
       console.info(`[dynres] ${dynres.fps.toFixed(0)} fps -> scale ${next}`);
     }
   }
-  time += dt;
+  // the world stands still during a pause
+  if (!game.paused) time += dt;
 
   // Input: phone has priority, otherwise arrow keys
   const kTarget = (keys.has('ArrowRight') ? 1 : 0) - (keys.has('ArrowLeft') ? 1 : 0);
@@ -277,10 +374,11 @@ function frame(now: number) {
 
   // UI phase
   uiPhase = currentUiPhase();
-  const holdBefore = startHold.progress;
+  const holdBefore = startHold.progress + resumeHold.progress;
   if ((uiPhase === 'ready' || uiPhase === 'over') && startHold.update(dt, steer, 1)) tryStart();
+  if (uiPhase === 'paused' && resumeHold.update(dt, steer, 1)) setPaused(false);
   // short tick per quarter of the "hold" progress
-  if (Math.floor(startHold.progress * 4) > Math.floor(holdBefore * 4)) sound.play('holdTick');
+  if (Math.floor((startHold.progress + resumeHold.progress) * 4) > Math.floor(holdBefore * 4)) sound.play('holdTick');
   uiPhase = currentUiPhase();
   showView(uiPhase);
   sendGameState();
@@ -289,19 +387,36 @@ function frame(now: number) {
   for (const ev of game.update(dt, steer)) {
     if (ev.type !== 'over') sound.play(ev.type);
     if (ev.type === 'collect') {
-      bursts.spawn(new THREE.Vector3(ev.entity.x, waveHeight(ev.entity.x, -ev.entity.d, time) + 1, -ev.entity.d), '#ffe066');
+      const e = ev.entity;
+      bursts.spawn(new THREE.Vector3(e.x, waveHeight(e.x, -e.d, time) + 1 + (e.y ?? 0), -e.d), '#ffe066');
     } else if (ev.type === 'hit') {
-      bursts.spawn(new THREE.Vector3(ev.entity.x, waveHeight(ev.entity.x, -ev.entity.d, time) + 1, -ev.entity.d), '#ff6b6b');
-      toast('Autsch! 🙈');
+      // friendly splash instead of a red "ouch"
+      bursts.spawn(new THREE.Vector3(ev.entity.x, waveHeight(ev.entity.x, -ev.entity.d, time) + 1, -ev.entity.d), '#7fd6ff');
+      toast('Hoppla! 💦');
+    } else if (ev.type === 'praise') {
+      const i = Math.min(PRAISE.length - 1, ev.combo / CFG.praiseEvery - 1);
+      praise(PRAISE[i], `${ev.combo} Fische hintereinander!`);
+      if (ev.combo === 10) dolphins.trigger();
+      if (ev.combo >= 15) rainbow.show(8);
+    } else if (ev.type === 'jump') {
+      toast('Juhuu! 🚀');
     } else if (ev.type === 'go') {
       toast('Los! 🏄');
+      surpriseTimer = 18 + Math.random() * 8;
     } else if (ev.type === 'over') {
       sound.play('over');
-      const [title, text] = resultText(game.score);
+      const stars = game.stars;
+      const [title, text] = resultText(stars);
       $('overTitle').textContent = title;
       $('overText').textContent = text;
       $('overScore').textContent = String(game.score);
+      $('overCombo').textContent = game.bestCombo >= 3 ? `Längste Fisch-Reihe: ${game.bestCombo} 🐟` : '';
+      revealStars(stars);
     }
+  }
+  if (game.phase === 'playing' && !game.paused && (surpriseTimer -= dt) <= 0) {
+    surprise();
+    surpriseTimer = 20 + Math.random() * 10;
   }
 
   // HUD
@@ -314,11 +429,13 @@ function frame(now: number) {
     if (lastTick !== n) { sound.play('tick'); lastTick = n; }
     $('countdown').textContent = n;
   } else lastTick = '';
-  sound.setOceanIntensity(game.speed / game.diff.speedEnd);
+  sound.setOceanIntensity(game.paused ? 0 : game.speed / game.diff.speedEnd);
+  sound.updateMusic();
   $('soundHint').classList.toggle('hidden', sound.ready || sound.muted);
-  $('readyDot').style.left = `${50 + steer * 45}%`;
+  updateBoards(document, steer, time);
   $('readyBar').style.width = `${Math.round(startHold.progress * 100)}%`;
   $('overBar').style.width = `${Math.round(startHold.progress * 100)}%`;
+  $('pauseBar').style.width = `${Math.round(resumeHold.progress * 100)}%`;
   if (toastTimer > 0) { toastTimer -= dt; if (toastTimer <= 0) $('toast').style.opacity = '0'; }
 
   // Penguin on the wave
@@ -335,6 +452,12 @@ function frame(now: number) {
     speed: Math.min(1, game.speed / game.diff.speedEnd),
     cheer: game.cheerTimer,
   });
+  // jump: up in an arc, nose up at take-off and down for the landing
+  if (game.jumpT >= 0) {
+    penguin.root.position.y += game.airHeight;
+    qTilt.setFromAxisAngle(xAxis, Math.cos(Math.PI * game.jumpT) * 0.3);
+    penguin.root.quaternion.multiply(qTilt);
+  }
   // blinking while invulnerable
   penguin.root.visible = game.hitTimer <= 0 || Math.floor(time * 12) % 2 === 0;
 
@@ -349,7 +472,7 @@ function frame(now: number) {
     o.position.set(e.x, eh, z);
     if (e.kind === 'fish') {
       const inner = o.userData.inner as THREE.Object3D;
-      inner.position.y = 0.9 + Math.sin(time * 4 + e.id) * 0.2;
+      inner.position.y = 0.9 + (e.y ?? 0) + Math.sin(time * 4 + e.id) * 0.2;
       inner.rotation.y = time * 2 + e.id;
     } else if (e.kind === 'buoy') {
       o.rotation.z = Math.sin(time * 2 + e.id) * 0.15;
@@ -358,6 +481,7 @@ function frame(now: number) {
   props.sweep(alive);
   if (NO('props')) scene.children.forEach((c) => { if (c.userData.prop) c.visible = false; });
   bursts.update(dt, camera);
+  if (!game.paused) dolphins.update(dt, pz, (x, z) => waveHeight(x, z, time));
 
   // Camera behind/above the penguin
   camTarget.set(px * 0.75, 3.8, pz + 8.5);
@@ -372,6 +496,7 @@ function frame(now: number) {
   sunLight.target.position.set(px, 0, pz);
   sun.position.set(camera.position.x + 60, 45, camera.position.z - 220);
   sun.lookAt(camera.position);
+  rainbow.update(game.paused ? 0 : dt, camera);
   for (const o of islands) {
     if (o.position.z > camera.position.z + 25) o.position.z -= islands.length * 35;
   }
@@ -395,5 +520,8 @@ function frame(now: number) {
   requestAnimationFrame(frame);
 }
 
-if (DEBUG) $('fps').classList.remove('hidden');
+if (DEBUG) {
+  $('fps').classList.remove('hidden');
+  Object.assign(window, { game, dolphins, rainbow, praise }); // for testing in the console
+}
 requestAnimationFrame(frame);

@@ -12,15 +12,20 @@ if (!code) showError('Kein Spiel-Code gefunden.<br/>Scanne bitte den QR-Code auf
 const net = new WsTransport(() => ({ t: 'join', code }));
 let tvConnected = false;
 let gamePhase: GamePhase = 'lobby';
+let paused = false;
 
 net.onStatus((open) => { if (!open) setStatus(false, 'Verbindung weg …'); });
 net.onMessage((msg: AnyMsg) => {
   switch (msg.t) {
     case 'joined': setStatus(true, 'verbunden'); break;
-    case 'peer': tvConnected = msg.connected; setStatus(msg.connected, msg.connected ? 'Fernseher verbunden' : 'Fernseher nicht verbunden'); break;
+    case 'peer':
+      tvConnected = msg.connected;
+      setStatus(msg.connected, msg.connected ? 'Fernseher verbunden' : 'Fernseher nicht verbunden');
+      if (msg.connected && parentsTouched) sendParents();
+      break;
     case 'error': showError(msg.message); break;
     case 'cmd': if (msg.c === 'calibrate') startCalibration(false); break;
-    case 'game': gamePhase = msg.phase; updateInstruction(); break;
+    case 'game': gamePhase = msg.phase; paused = !!msg.paused; updateInstruction(); updateGameBtn(); break;
   }
 });
 
@@ -49,6 +54,39 @@ let calibration: Calibration | null = (() => {
 })();
 let calibDelay = load('surfer.calibDelay', { on: true }).on;
 
+// Parent settings: kept on the phone and sent to the TV (which stores them too)
+const LS_PARENTS = 'surfer.parents';
+const parents = load(LS_PARENTS, { roundTime: 90, music: true, sfx: true });
+/** Only send once the parents changed something, so the TV's own stored settings win otherwise */
+let parentsTouched = load('surfer.parentsTouched', { on: false }).on;
+function sendParents() { net.send({ t: 'settings', ...parents }); }
+function bindParents() {
+  const seg = $('roundTime');
+  const sync = () => { for (const b of seg.querySelectorAll('button')) b.classList.toggle('on', Number(b.dataset.v) === parents.roundTime); };
+  const changed = () => {
+    parentsTouched = true;
+    save('surfer.parentsTouched', { on: true });
+    save(LS_PARENTS, parents);
+    sync();
+    sendParents();
+  };
+  for (const b of seg.querySelectorAll<HTMLButtonElement>('button')) b.onclick = () => { parents.roundTime = Number(b.dataset.v); changed(); };
+  const music = $<HTMLInputElement>('music');
+  const sfx = $<HTMLInputElement>('sfx');
+  music.checked = parents.music;
+  sfx.checked = parents.sfx;
+  music.onchange = () => { parents.music = music.checked; changed(); };
+  sfx.onchange = () => { parents.sfx = sfx.checked; changed(); };
+  sync();
+}
+
+/** The second button: start, pause, or continue, depending on the game */
+function updateGameBtn() {
+  const btn = $('startGameBtn');
+  const inRound = gamePhase === 'playing' || gamePhase === 'countdown';
+  btn.textContent = paused ? '▶ Weiter' : inRound ? '⏸ Pause' : '▶ Spiel starten';
+}
+
 function bindSettings() {
   const maxAngle = $<HTMLInputElement>('maxAngle');
   const deadzone = $<HTMLInputElement>('deadzone');
@@ -68,6 +106,7 @@ function bindSettings() {
   invert.onchange = () => { tuning.invert = invert.checked; save(LS_TUNING, tuning); };
   delay.onchange = () => { calibDelay = delay.checked; save('surfer.calibDelay', { on: calibDelay }); };
   $('settingsBtn').onclick = () => $('settings').classList.toggle('hidden');
+  bindParents();
 }
 
 // ---------- Start: permission, wake lock ----------
@@ -115,6 +154,11 @@ void wakeLock;
 // ---------- Sensor ----------
 function onOrientation(e: DeviceOrientationEvent) {
   if (e.beta == null || e.gamma == null) return;
+  if (!gotSensor && !calibration) {
+    // first start: begin calibrating right away (with time to put the phone down),
+    // the TV shows what to do, so nobody has to read the phone
+    setTimeout(() => startCalibration(true), 300);
+  }
   gotSensor = true;
   latest = gravityFromEuler(e.beta, e.gamma);
   calibTick(latest);
@@ -142,17 +186,24 @@ function enableTouchFallback() {
 // ---------- Calibration ----------
 const calibrator = new Calibrator();
 let lastCalibSent = 0;
+let autoRetries = 0;
 
 function report(u: CalibUpdate, force = false) {
   const now = performance.now();
   if (!force && u.step !== 'done' && u.step !== 'failed' && now - lastCalibSent < 100) return;
   lastCalibSent = now;
-  net.send({ t: 'calib', step: u.step, progress: u.progress, hint: u.hint });
+  net.send({ t: 'calib', step: u.step, progress: u.progress, hint: u.hint, count: u.count });
   setInstruction(u.hint, u.step === 'failed' ? null : u.progress);
   if (u.step === 'done' && calibrator.result) {
+    autoRetries = 0;
     calibration = calibrator.result;
     save(LS_CALIB, calibration);
     setTimeout(updateInstruction, 1500);
+  }
+  // failed: try again by itself (twice), so kids don't get stuck
+  if (u.step === 'failed' && autoRetries < 2) {
+    autoRetries++;
+    setTimeout(() => { if (calibrator.step === 'failed') startCalibration(true); }, 3500);
   }
 }
 
@@ -183,14 +234,17 @@ function updateInstruction() {
     lobby: 'Fertig! Schau auf den Fernseher 📺',
     ready: 'Fertig! Schau auf den Fernseher 📺',
     countdown: 'Achtung, gleich geht es los …',
-    playing: 'Surf los! 🏄',
+    playing: paused ? 'Pause ⏸' : 'Surf los! 🏄',
     over: 'Nach rechts kippen und festhalten zum Nochmal-Spielen',
   };
   setInstruction(msgs[gamePhase] ?? 'Fertig!', null);
 }
 
 $('calibBtn').onclick = () => startCalibration();
-$('startGameBtn').onclick = () => net.send({ t: 'action', a: 'start' });
+$('startGameBtn').onclick = () => {
+  const inRound = gamePhase === 'playing' || gamePhase === 'countdown';
+  net.send({ t: 'action', a: inRound && !paused ? 'pause' : 'start' });
+};
 
 // ---------- Send loop (~60 Hz) ----------
 let smoothed = 0;

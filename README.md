@@ -14,7 +14,13 @@ Keine App-Installation auf dem Handy nötig. Der Fernseher zeigt einen QR-Code, 
    - Brett nach **rechts** kippen und festhalten.
 
    Danach ist egal, wie herum das Handy auf dem Brett liegt.
-5. Zum Starten nach rechts kippen und festhalten (oder **OK** auf der Fernbedienung). Eine Runde dauert 90 Sekunden: Fische sammeln, Bojen und Felsen ausweichen. Es gibt kein „Game over“, Zusammenstöße kosten nur ein paar Punkte.
+   Beim ersten Mal startet das Einstellen von selbst. Der Fernseher zeigt mit einem großen Countdown und einem kleinen Brett-Bild, was zu tun ist, niemand muss aufs Handy schauen. Klappt es nicht, probiert das Handy es noch zweimal von allein.
+5. Zum Starten nach rechts kippen und festhalten (oder **OK** auf der Fernbedienung). Eine Runde dauert 90 Sekunden: Fische sammeln, über Rampen springen (dabei gibt es Fische in der Luft), Bojen und Felsen ausweichen.
+   Es gibt kein „Game over“ und keinen Punktabzug: Ein Zusammenstoß macht nur „Hoppla!“ und bremst kurz. Für Fisch-Reihen gibt es Lob („Super!“, „Klasse!“ …), zwischendurch kommen Delfine und ein Regenbogen vorbei. Am Ende gibt es 1 bis 3 Sterne, mindestens einen immer.
+
+**Pause:** OK auf der Fernbedienung, oder auf dem Handy **⏸ Pause**. Weiter geht's mit OK, **▶ Weiter** oder nach rechts kippen und festhalten. Geht die Verbindung zum Handy verloren, pausiert das Spiel von selbst.
+
+**Für Eltern** (auf dem Handy unter **⚙ Optionen**): Rundenlänge 1, 1½ oder 2 Minuten, Musik und Geräusche getrennt an/aus. Der Fernseher merkt sich die Einstellungen.
 
 **Ohne Handy:** Pfeiltasten bzw. Fernbedienung, OK/Enter zum Starten, ▼ = neu einstellen, `M` = Ton an/aus.
 Auf einem Handy ohne Gyroskop (oder am PC) erscheint eine Wischfläche zum Lenken mit dem Finger.
@@ -25,6 +31,7 @@ Auf einem Handy ohne Gyroskop (oder am PC) erscheint eine Wischfläche zum Lenke
 |---|---|
 | `?mode=normal` | schwerer (Standard ist der leichte Kinder-Modus) |
 | `?mute` | Ton aus |
+| `?time=60` | Rundenlänge in Sekunden |
 | `?debug` | zeigt FPS, Draw Calls und Auflösung |
 | `?q=low` | weniger Effekte für schwache Geräte |
 | `?scale=0.5` | feste Render-Auflösung statt automatischer Anpassung |

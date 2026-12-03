@@ -33,6 +33,25 @@
     .meter .dot { position: absolute; top: .5vh; width: 4vh; height: 4vh; margin-left: -2vh; border-radius: 50%; background: var(--accent); left: 50%; }
     #countdown { font-size: 30vh; font-weight: 900; color: #fff; }
     #toast { top: 18vh; left: 0; right: 0; text-align: center; font-size: 6vh; font-weight: 800; opacity: 0; transition: opacity .3s; }
+    /* Praise: big pop-up in the upper middle */
+    #praise { top: 14vh; left: 0; right: 0; text-align: center; opacity: 0; }
+    #praise b { display: block; font-size: 11vh; font-weight: 900; color: #fff; -webkit-text-stroke: .25vh #ff8a00; }
+    #praise span { font-size: 4vh; font-weight: 800; }
+    #praise.pop { animation: pop 1.8s ease-out forwards; }
+    @keyframes pop { 0% { opacity: 0; transform: scale(.3); } 12% { opacity: 1; transform: scale(1.18); } 22% { transform: scale(1); }
+      75% { opacity: 1; } 100% { opacity: 0; transform: translateY(-4vh); } }
+    /* Board animation (SVG is filled in by main.ts) */
+    .boardAnim { display: flex; align-items: center; justify-content: center; gap: 2vh; margin: 1vh auto 0; }
+    .boardAnim svg { width: 34vh; height: 20vh; overflow: visible; }
+    .arrow { font-size: 8vh; animation: nudge 1s ease-in-out infinite; }
+    @keyframes nudge { 0%, 100% { transform: translateX(0); opacity: .6; } 50% { transform: translateX(2vh); opacity: 1; } }
+    .step { display: inline-block; font-size: 2.6vh; font-weight: 700; padding: .3em 1em; border-radius: 99px; background: rgba(255,255,255,.15); margin-bottom: 1vh; }
+    #calibCount { font-size: 16vh; font-weight: 900; color: var(--accent); line-height: 1; }
+    #calibHint { font-size: 4.4vh !important; font-weight: 700; }
+    /* Stars on the results screen */
+    #stars { font-size: 11vh; letter-spacing: 1vh; margin: 1vh 0; }
+    #stars span { display: inline-block; filter: grayscale(1); opacity: .25; transform: scale(.8); transition: all .35s cubic-bezier(.3,1.8,.6,1); }
+    #stars span.on { filter: none; opacity: 1; transform: scale(1.1); }
     .hidden { display: none !important; }
   </style>
 </head>
@@ -43,6 +62,7 @@
   <div id="fps" class="hud hidden"></div>
   <div id="soundHint" class="hud hidden">🔇 Drück OK für Ton</div>
   <div id="toast" class="hud"></div>
+  <div id="praise" class="hud"><b id="praiseTitle"></b><span id="praiseText"></span></div>
 
   <!-- Lobby: QR code -->
   <div id="lobby" class="hud center hidden">
@@ -64,10 +84,13 @@
     </div>
   </div>
 
-  <!-- Calibration -->
+  <!-- Calibration: guided on the TV, nobody has to look at the phone -->
   <div id="calib" class="hud center hidden">
     <div class="panel">
+      <span class="step" id="calibStep">Schritt 1 von 2</span>
       <h1>🎯 Einstellen</h1>
+      <div id="calibCount" class="hidden">5</div>
+      <div class="boardAnim" id="calibBoard" data-mode="flat"></div>
       <p id="calibHint">Halte das Brett gerade und steh ganz still …</p>
       <div class="bar"><div id="calibBar"></div></div>
     </div>
@@ -78,10 +101,21 @@
     <div class="panel">
       <h1>🏄 Bereit?</h1>
       <p>Kipp das Brett nach links und rechts zum Ausprobieren!</p>
-      <div class="meter"><div class="mid"></div><div class="dot" id="readyDot"></div></div>
-      <p><b>Nach rechts kippen und festhalten</b> zum Starten</p>
+      <div class="boardAnim" data-mode="live"></div>
+      <p><b>Nach rechts kippen und festhalten</b> zum Starten <span class="arrow">➡️</span></p>
       <div class="bar"><div id="readyBar"></div></div>
       <p class="small">OK = Start · ▼ = neu einstellen</p>
+    </div>
+  </div>
+
+  <!-- Pause -->
+  <div id="pauseView" class="hud center hidden">
+    <div class="panel">
+      <h1>⏸ Pause</h1>
+      <p>Weiter geht's mit <b>OK</b>, auf dem Handy mit <b>▶ Weiter</b></p>
+      <div class="boardAnim" data-mode="demo"><span class="arrow">➡️</span></div>
+      <p>oder <b>nach rechts kippen und festhalten</b></p>
+      <div class="bar"><div id="pauseBar"></div></div>
     </div>
   </div>
 
@@ -91,8 +125,11 @@
   <div id="over" class="hud center hidden">
     <div class="panel">
       <h1 id="overTitle">Super!</h1>
-      <p style="font-size:6vh">🐟 <b id="overScore">0</b></p>
+      <div id="stars"><span>⭐</span><span>⭐</span><span>⭐</span></div>
+      <p style="font-size:5vh">🐟 <b id="overScore">0</b> Fische</p>
       <p id="overText"></p>
+      <p class="small" id="overCombo"></p>
+      <div class="boardAnim" data-mode="demo"><span class="arrow">➡️</span></div>
       <p><b>Nach rechts kippen und festhalten</b> zum Nochmal-Spielen</p>
       <div class="bar"><div id="overBar"></div></div>
     </div>

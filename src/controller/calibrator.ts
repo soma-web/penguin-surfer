@@ -1,7 +1,8 @@
 import type { CalibStep } from '../shared/protocol';
 import { angleBetween, average, buildCalibration, spread, type Calibration, type Vec3 } from './gyro';
 
-export interface CalibUpdate { step: CalibStep; progress: number; hint: string }
+/** count: seconds left before measuring starts (time to put the phone down) */
+export interface CalibUpdate { step: CalibStep; progress: number; hint: string; count?: number }
 
 export const CALIB = {
   levelWindowMs: 1500,
@@ -45,7 +46,7 @@ export class Calibrator {
     if (now < this.delayUntil) {
       const s = Math.ceil((this.delayUntil - now) / 1000);
       this.startedAt = now; // timeout only counts after the delay
-      return { step: 'level', progress: 0, hint: `Leg das Handy aufs Brett … ${s}` };
+      return { step: 'level', progress: 0, hint: `Leg das Handy aufs Brett … ${s}`, count: s };
     }
 
     const span = this.step === 'level' ? CALIB.levelWindowMs : CALIB.tiltWindowMs;

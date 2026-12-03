@@ -40,6 +40,7 @@ describe('Calibrator', () => {
     c.start(0, 5000);
     const u = run(c, clock, 4100, () => rolled(0));
     expect(u!.hint).toMatch(/Leg das Handy aufs Brett.*1/);
+    expect(u!.count).toBe(1);
     expect(c.step).toBe('level');
   });
 

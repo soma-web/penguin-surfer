@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CFG, DIFFICULTIES, Game, HoldDetector, rng, type GameEvent } from './game';
+import { CFG, DIFFICULTIES, Game, HoldDetector, rng, starsFor, type Entity, type GameEvent } from './game';
 
 const DT = 1 / 60;
 function simulate(g: Game, seconds: number, steer: number | ((g: Game) => number) = 0) {
@@ -71,8 +71,8 @@ describe('Game', () => {
     expect(g.cheerTimer).toBeGreaterThan(0);
   });
 
-  it('obstacle: penalty, slowdown, and brief invulnerability, never negative points', () => {
-    const g = new Game(1);
+  it('obstacle (normal mode): penalty, slowdown, and brief invulnerability, never negative points', () => {
+    const g = new Game(1, DIFFICULTIES.normal);
     g.start();
     simulate(g, CFG.countdown + 2);
     const speedBefore = g.speed;
@@ -108,6 +108,132 @@ describe('Game', () => {
     const idle = play(false);
     expect(smart.fishCollected).toBeGreaterThan(idle.fishCollected);
     expect(smart.fishCollected).toBeGreaterThan(20);
+  });
+});
+
+/** Game in the playing phase with a fixed set of entities */
+function playing(entities: Omit<Entity, 'id' | 'alive'>[] = [], seed = 1) {
+  const g = new Game(seed);
+  g.start();
+  simulate(g, CFG.countdown + 0.1);
+  g.entities = entities.map((e, i) => ({ id: 1000 + i, alive: true, ...e }));
+  return g;
+}
+
+describe('kid-friendly rules', () => {
+  it('easy mode: a collision costs no points, only the combo', () => {
+    const g = playing();
+    g.score = 5; g.combo = 3;
+    g.entities = [{ id: 1, kind: 'rock', x: g.x, d: g.d + 1, alive: true }];
+    const ev = g.update(DT, 0);
+    expect(ev.some((e) => e.type === 'hit')).toBe(true);
+    expect(g.score).toBe(5);
+    expect(g.combo).toBe(0);
+  });
+
+  it('praise every 5 fish in a row', () => {
+    const g = playing(Array.from({ length: 10 }, (_, i) => ({ kind: 'fish' as const, x: 0, d: 0 })));
+    const all: GameEvent[] = [];
+    g.entities.forEach((e, i) => { e.d = g.d + 1.5 + i * 1.2; e.x = g.x; });
+    all.push(...simulate(g, 2.5));
+    const praise = all.filter((e) => e.type === 'praise');
+    expect(praise.map((p) => (p as { combo: number }).combo)).toEqual([5, 10]);
+    expect(g.bestCombo).toBe(10);
+  });
+
+  it('combo breaks after a while without fish', () => {
+    const g = playing([{ kind: 'fish', x: 0, d: 0 }]);
+    g.entities[0].x = g.x; g.entities[0].d = g.d + 1;
+    simulate(g, 0.3);
+    expect(g.combo).toBe(1);
+    simulate(g, CFG.comboWindow + 0.2);
+    expect(g.combo).toBe(0);
+  });
+
+  it('stars: always at least one, three for most fish', () => {
+    expect(starsFor(0, 0)).toBe(1);
+    expect(starsFor(0, 40)).toBe(1);
+    expect(starsFor(14, 40)).toBe(2);
+    expect(starsFor(30, 40)).toBe(3);
+  });
+
+  it('stars only count fish the penguin could have reached', () => {
+    const g = new Game(5);
+    g.setRoundTime(20);
+    g.start();
+    simulate(g, CFG.countdown + 20.1);
+    expect(g.phase).toBe('over');
+    expect(g.fishOffered).toBeLessThan(g.fishSpawned);
+    expect(g.fishOffered).toBeGreaterThan(0);
+  });
+
+  it('round length is adjustable', () => {
+    const g = new Game(1);
+    g.setRoundTime(60);
+    g.start();
+    expect(g.timeLeft).toBe(60);
+    simulate(g, CFG.countdown + 60.1);
+    expect(g.phase).toBe('over');
+  });
+
+  it('pause freezes time, movement and the world', () => {
+    const g = playing();
+    g.setPaused(true);
+    const before = { t: g.timeLeft, d: g.d, x: g.x };
+    expect(simulate(g, 3, 1)).toHaveLength(0);
+    expect({ t: g.timeLeft, d: g.d, x: g.x }).toEqual(before);
+    g.setPaused(false);
+    simulate(g, 0.5, 1);
+    expect(g.timeLeft).toBeLessThan(before.t);
+  });
+
+  it('pause is ignored outside a round', () => {
+    const g = new Game(1);
+    g.setPaused(true);
+    expect(g.paused).toBe(false);
+  });
+});
+
+describe('ramps', () => {
+  it('a ramp launches a jump, obstacles are harmless in the air, then the penguin lands', () => {
+    const g = playing([{ kind: 'ramp', x: 0, d: 0 }, { kind: 'rock', x: 0, d: 0 }]);
+    g.entities[0].x = g.x; g.entities[0].d = g.d + 1;
+    g.entities[1].d = g.d + 100; // parked far ahead for now
+    const ev = simulate(g, 0.3);
+    expect(ev.some((e) => e.type === 'jump')).toBe(true);
+    expect(g.airHeight).toBeGreaterThan(0.5);
+    g.entities[1].x = g.x; g.entities[1].d = g.d + 0.5;
+    const mid = simulate(g, 0.3);
+    expect(mid.some((e) => e.type === 'hit')).toBe(false);
+    const end = simulate(g, CFG.jumpDuration);
+    expect(end.some((e) => e.type === 'land')).toBe(true);
+    expect(g.airHeight).toBe(0);
+  });
+
+  it('fish in the air can only be caught while jumping', () => {
+    const g = playing([{ kind: 'fish', x: 0, d: 0, y: 2 }]);
+    const fish = g.entities[0];
+    fish.x = g.x; fish.d = g.d + 1;
+    simulate(g, 0.5);
+    expect(fish.alive).toBe(true); // swam underneath
+    g.jumpT = 0.4;
+    fish.d = g.d + 0.5; fish.x = g.x;
+    const ev = simulate(g, 0.2);
+    expect(ev.some((e) => e.type === 'collect')).toBe(true);
+  });
+
+  it('ramps appear in a round, followed by an arc of fish in the air', () => {
+    const g = new Game(21);
+    g.start();
+    let sawRamp = false;
+    for (let t = 0; t < 60 && !sawRamp; t += DT) {
+      g.update(DT, 0);
+      sawRamp = g.entities.some((e) => e.kind === 'ramp');
+    }
+    expect(sawRamp).toBe(true);
+    const ramp = g.entities.find((e) => e.kind === 'ramp')!;
+    const arc = g.entities.filter((e) => e.kind === 'fish' && e.y && e.d > ramp.d && e.d < ramp.d + 20);
+    expect(arc.length).toBe(5);
   });
 });
 

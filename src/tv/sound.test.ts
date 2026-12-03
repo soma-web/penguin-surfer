@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { Sound, type AudioCtxLike, type SoundName } from './sound';
+import { MUSIC, Sound, type AudioCtxLike, type SoundName } from './sound';
 
 /** Fake AudioContext: records created and started nodes */
 function fakeCtx(state: AudioContextState = 'running') {
@@ -39,7 +39,7 @@ function fakeCtx(state: AudioContextState = 'running') {
   return { ctx: ctx as unknown as AudioCtxLike & { state: AudioContextState }, log };
 }
 
-const ALL: SoundName[] = ['collect', 'hit', 'tick', 'go', 'over', 'calibStep', 'calibDone', 'connect', 'holdTick'];
+const ALL: SoundName[] = ['collect', 'hit', 'tick', 'go', 'over', 'calibStep', 'calibDone', 'connect', 'holdTick', 'praise', 'jump', 'land', 'star', 'pause', 'resume'];
 
 describe('Sound', () => {
   it('nothing happens without unlock (no AudioContext before interaction)', () => {
@@ -107,5 +107,44 @@ describe('Sound', () => {
     const s = new Sound(() => null);
     expect(() => { s.unlock(); s.play('go'); s.setOceanIntensity(1); }).not.toThrow();
     expect(s.ready).toBe(false);
+  });
+
+  it('sound effects can be switched off separately', () => {
+    const { ctx, log } = fakeCtx();
+    const s = new Sound(() => ctx);
+    s.unlock();
+    s.setSfx(false);
+    const before = log.oscillators.length;
+    s.play('collect');
+    expect(log.oscillators.length).toBe(before);
+  });
+
+  it('music schedules notes ahead without catching up after a gap', () => {
+    const { ctx, log } = fakeCtx();
+    const s = new Sound(() => ctx);
+    s.unlock();
+    const base = log.oscillators.length;
+    s.updateMusic();
+    const first = log.oscillators.length - base;
+    expect(first).toBeGreaterThan(0);
+    expect(first).toBeLessThan(6);
+    // all scheduled notes lie in the near future
+    for (const o of log.oscillators.slice(base)) expect(o.started).toBeLessThan((ctx as any).currentTime + 0.4);
+    // 10 s later (e.g. tab was hidden): no burst of old notes
+    (ctx as any).currentTime += 10;
+    const mid = log.oscillators.length;
+    s.updateMusic();
+    expect(log.oscillators.length - mid).toBeLessThan(6);
+  });
+
+  it('music off: no notes; chord pattern stays in range', () => {
+    const { ctx, log } = fakeCtx();
+    const s = new Sound(() => ctx);
+    s.setMusic(false);
+    s.unlock();
+    const base = log.oscillators.length;
+    s.updateMusic();
+    expect(log.oscillators.length).toBe(base);
+    for (const i of MUSIC.pattern) for (const c of MUSIC.chords) expect(c[i]).toBeGreaterThan(0);
   });
 });
